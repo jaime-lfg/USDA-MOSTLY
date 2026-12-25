@@ -377,8 +377,8 @@
             .chart-section:has(#regionSummary:not([hidden])) .price-row { gap:8px; }
             .region-columns { display:none; }
             .region-intro { padding:15px 0 9px; }
-            .region-detail { grid-template-columns:minmax(92px,1fr) minmax(55px,1fr) 68px 9px; grid-template-rows:auto auto; gap:1px 6px; padding:9px 2px 9px 0; }
-            .region-name { grid-area:1/1/3/2; overflow-wrap:anywhere; font-size:12px; }
+            .region-detail { grid-template-columns:minmax(92px,1.28fr) minmax(55px,1fr) 68px 9px; grid-template-rows:auto auto; gap:1px 6px; padding:9px 2px 9px 0; }
+            .region-name { grid-area:1/1/3/2; overflow-wrap:anywhere; text-wrap:balance; font-size:12px; }
             .region-trace { grid-area:1/2/3/3; }
             .region-date { grid-area:2/3; font-size:10px; }
             .region-price { grid-area:1/3; font-size:13px; }
@@ -386,7 +386,10 @@
             .region-check { flex-basis:30px; justify-content:start; }
             .region-check input { width:18px; height:18px; }
             .region-top { font-size:11px; }
-            #regionLegend { gap:5px 12px; }
+            #regionLegend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; width:100%; }
+            #regionLegend span { overflow-wrap:anywhere; }
+            #regionLegend span::before { flex-shrink:0; }
+            #reportCount { display:none; }
             .chart-section:has(#regionSummary:not([hidden])) .chart-container { height:265px; }
         }
         @media (max-width:360px) {
@@ -1309,7 +1312,10 @@
                 if (last.t===period.at(-1).t) date.classList.add('current');
                 const arrow=part('span','region-go','›');
                 arrow.setAttribute('aria-hidden','true');
-                detail.append(part('span','region-name',name),trace,part('span','region-days',String(s.rows.length)),
+                const regionName=part('span','region-name',name);
+                const split=name.indexOf('/')+1;
+                if (split) regionName.replaceChildren(name.slice(0,split),document.createElement('wbr'),name.slice(split));
+                detail.append(regionName,trace,part('span','region-days',String(s.rows.length)),
                     date,part('span','region-price',vegMoney(last.avg)),arrow);
                 row.append(label,detail);
                 list.append(row);
