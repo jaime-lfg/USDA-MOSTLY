@@ -1,0 +1,630 @@
+"""Read LNCN and Murcia price ranges. All dates are ISO week-start Mondays.
+
+Uses the standard library and Poppler's pdftotext. Merge on date and preserve
+previous values when a source is missing or a report fails validation.
+"""
+import re
+import subprocess
+import unicodedata
+from datetime import date
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
+
+ES_ARCHIVE = "https://esam.carm.es/observatorio-precios/informes-semanales-de-precios-campo/"
+NL_BASE = "https://www.landbouwbeurs.com/beursnoteringen/"
+
+# Match market position, grading and units as well as the commodity name.
+ES_ROWS = {
+    "lechuga iceberg s/finca": ("Iceberg", "unidad"),
+    "lechuga romana s/finca": ("Romaine", "unidad"),
+    "broculi exportacion s/merc origen": ("Broccoli", "kg"),
+    "coliflor s/finca": ("Cauliflower", "unidad"),
+    "apio verde primera s/finca": ("Celery", "unidad"),
+    "lechuga baby s/finca": ("Baby lettuce", "unidad"),
+    "cebolla hibrida s/finca": ("Onions", "kg"),
+}
+
+# LNCN quotes are in euros per 100 kg. These references corroborate the
+# Emmeloord grade, unit and ranges in the published 2026 tables.
+# https://www.boerenbusiness.nl/akkerbouw/uien/artikel/10917652/inkoopprijs-van-uien-zakt-terug-naar-niveau-af-land
+# https://www.nieuweoogst.nl/nieuws/2026/10/13/uienexporteurs-raken-fijne-maten-goed-kwijt-op-wereldmarkt
+# https://www.nieuweoogst.nl/nieuws/2026/05/22/peenmarkt-stort-in-elkaar-door-onverwacht-groot-aanbod
+NL_ROWS = {
+    "Yellow onions": ("uien", ">60%uitdeschuur", "drooguitdeschuur60%grof"),
+    "Red onions": ("rode-uien", "60%>uitdeschuur", "drooguitdeschuur.60%>grof"),
+    "Carrots": ("peen", "b-peenmax10%>250gr", "uitkoelingklassei,max10%boven250gram"),
+}
+
+
+def _download(url):
+    req = Request(url, headers={"User-Agent": "USDA-MOSTLY/1.0 (weekly vegetable prices)"})
+    with urlopen(req, timeout=25) as response:
+        data = response.read(10_000_001)
+    if len(data) > 10_000_000:
+        raise ValueError("Unexpectedly large report: " + url)
+    return data
+
+
+def _monday(year, week):
+    return date.fromisocalendar(int(year), int(week), 1).isoformat()
+
+
+def _save(quotes, day, low, high):
+    lo, hi = float(low.replace(",", ".")), float(high.replace(",", "."))
+    if not (0 < lo <= hi) or quotes.setdefault(day, [lo, hi]) != [lo, hi]:
+        raise ValueError("Invalid or conflicting price range for " + day)
+
+
+def _points(quotes):
+    return [[d, *quotes[d]] for d in sorted(quotes)]
+
+
+class _Page(HTMLParser):
+    """Keep heading boundaries, table rows and report links in source order."""
+    def __init__(self, html):
+        super().__init__()
+        self.parts = []
+        self.links = []
+        self.ignore = False
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style"}:
+            self.ignore = True
+        elif tag in {"h2", "h3"}:
+            self.parts.append("\n" + tag + ":")
+        elif tag == "tr":
+            self.parts.append("\n")
+        elif tag == "a":
+            self.links.append(dict(attrs).get("href") or "")
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style"}:
+            self.ignore = False
+        elif tag in {"h2", "h3", "tr"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.ignore:
+            self.parts.append(" ".join(data.split()))
+
+
+def _nl_quotes(html, crop):
+    _, heading, detail = NL_ROWS[crop]
+    page = _Page(html)
+    text = " ".join(page.parts).lower().replace("\u00ad", "")
+    market = None
+    active = False
+    selected = []
+    for line in text.splitlines():
+        line = " ".join(line.split())
+        if line.startswith("h2:"):
+            market = line[3:].strip()
+            active = False
+        elif line.startswith("h3:"):
+            active = market == "emmeloord" and line[3:].replace(" ", "") == heading
+        elif active and line:
+            selected.append(line)
+    if detail not in "".join(selected).replace(" ", ""):
+        raise ValueError("Missing Emmeloord grade information for " + crop)
+    quotes = {}
+    for line in selected:
+        match = re.search(r"\b(20\d\d)\s*[-–]\s*(\d{1,2})\s+(\d+,\d{2})\s+(\d+,\d{2})(?:\s|$)", line)
+        if match:
+            year, week, lo, hi = match.groups()
+            _save(quotes, _monday(year, week), lo, hi)
+    if not quotes:
+        raise ValueError("Missing Emmeloord prices for " + crop)
+    return _points(quotes)
+
+
+def fetch_nl(series):
+    """Return the published Emmeloord archive for one of the Dutch series."""
+    crop = series["crop"]
+    if series.get("unit", "€/100 kg") != "€/100 kg" or series.get("label", "Emmeloord") != "Emmeloord":
+        raise ValueError("Incorrect Dutch market or unit")
+    return _nl_quotes(_download(NL_BASE + NL_ROWS[crop][0]).decode("utf-8"), crop)
+
+
+def _es_links(html):
+    links = []
+    for href in _Page(html).links:
+        url = urljoin(ES_ARCHIVE, href)
+        u = urlsplit(url)
+        if u.scheme != "https" or u.hostname not in {"esam.carm.es", "wpges-esam.carm.es"}:
+            continue
+        if not re.search(r"/PRECIOS[-_]CAMPO[-_]SEMANA[^/]*\.pdf$", u.path, re.I):
+            continue
+        if url not in links:
+            links.append(url)
+    if not links:
+        raise ValueError("No ESAM weekly reports found")
+    # The archive links some headings to a previous week's PDF. Sort by
+    # upload year and reported week, then validate dates from PDF headers.
+    def key(url):
+        m = re.search(r"/(20\d\d)/\d\d/[^/]*SEMANA[-_](\d{1,2})", url, re.I)
+        return tuple(map(int, m.groups())) if m else (0, 0)
+    return sorted(links, key=key, reverse=True)[:3]
+
+
+def _es_report(raw):
+    # Some PDF fonts emit separate accents and dotless i, or an fi ligature.
+    raw = raw.replace("´", "").replace("˜", "").replace("ı", "i")
+    raw = "".join(c for c in unicodedata.normalize("NFKD", raw) if not unicodedata.combining(c))
+    lines = [" ".join(s.lower().split()) for s in raw.splitlines()]
+    dates = {_monday(y, w) for w, y in re.findall(r"semana:\s*(\d{1,2})\s+a\s*n\s*o:\s*(20\d\d)", " ".join(lines))}
+    if len(dates) != 1:
+        raise ValueError("Missing or inconsistent Murcia report date")
+    day = dates.pop()
+    quotes = {}
+    for line in lines:
+        row = re.fullmatch(r"(.+) r\. de murcia euros/(unidad|kg) (\d+,\d+) (\d+,\d+)", line)
+        if row and row[1] in ES_ROWS:
+            crop, unit = ES_ROWS[row[1]]
+            if row[2] != unit:
+                raise ValueError("Unexpected Murcia unit for " + crop)
+            _save(quotes.setdefault(crop, {}), day, row[3], row[4])
+    if not quotes:
+        raise ValueError("No Murcia vegetable prices in report " + day)
+    return day, {crop: values[day] for crop, values in quotes.items()}
+
+
+def fetch_es():
+    """Return up to three recent Murcia quotes per crop, with no gap filling."""
+    archive = _download(ES_ARCHIVE).decode("utf-8")
+    result = {crop: {} for crop, unit in ES_ROWS.values()}
+    for url in _es_links(archive):
+        pdf = _download(url)
+        if not pdf.startswith(b"%PDF"):
+            raise ValueError("Expected a Murcia PDF at " + url)
+        raw = subprocess.run(
+            ["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"],
+            input=pdf, capture_output=True, check=True, timeout=15,
+        ).stdout.decode("utf-8")
+        day, prices = _es_report(raw)
+        for crop, pair in prices.items():
+            if result[crop].setdefault(day, pair) != pair:
+                raise ValueError("Conflicting Murcia quotes for " + day)
+    return {crop: _points(quotes) for crop, quotes in result.items()}
+"""Refresh monthly Swiss retail and Austrian wholesale prices."""
+import re
+from functools import lru_cache
+from html.parser import HTMLParser
+from io import BytesIO
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
+
+_CH_HEADING = {
+    'Iceberg': 'Eisberg', 'Broccoli': 'Broccoli', 'Cauliflower': 'Blumenkohl',
+    'Celery': 'Sellerie Stangen', 'Butterhead': 'Kopfsalat grün',
+    'Yellow onions': 'Zwiebeln gelb', 'Carrots': 'Karotten',
+    'Tomatoes': 'Tomaten Rispe', 'Spinach': 'Spinat',
+}
+_AT_ROW = {
+    'Iceberg': 'Eissalat', 'Butterhead': 'Häuptelsalat',
+    'Yellow onions': 'Speisezwiebel gelb', 'Red onions': 'Speisezwiebel rot',
+    'Carrots': 'Karotten', 'Tomatoes': 'Traubentomaten', 'Spinach': 'Spinat',
+}
+_CH_MONTHS = 'Januar Februar März April Mai Juni Juli August September Oktober November Dezember'.split()
+_AT_MONTHS = 'Jän Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez'.split()
+
+
+class _AlpinePage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.words = []
+        self.links = []
+        self.skip = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style'):
+            self.skip = True
+        if tag == 'a':
+            self.links.append([dict(attrs).get('href') or '', []])
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style'):
+            self.skip = False
+        if tag == 'a' and self.links:
+            self.links[-1][1] = ' '.join(self.links[-1][1])
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.words.append(data)
+            if self.links and isinstance(self.links[-1][1], list):
+                self.links[-1][1].append(data)
+
+
+def _alpine_download(url):
+    req = Request(url, headers={'User-Agent': 'USDA-MOSTLY produce dashboard'})
+    with urlopen(req, timeout=30) as response:
+        return response.read()
+
+
+def _alpine_page(raw):
+    page = _AlpinePage()
+    page.feed(raw.decode('utf-8'))
+    page.close()
+    return page
+
+
+def _swiss_prices(series, raw):
+    body = ' '.join(' '.join(_alpine_page(raw).words).split())
+    unit = {'CHF/head': 'Stück', 'CHF/kg': 'kg'}[series['unit']]
+    heading = _CH_HEADING[series['crop']] + ': Ladenpreis Schweiz, CHF je ' + unit
+    if heading not in body:
+        raise ValueError('Missing Swiss product or unit: ' + heading)
+    points = {}
+    for m, year, value in re.findall(r'(\w+) (20\d\d) \|? *(\d+[.,]\d+) CHF', body.split(heading, 1)[1]):
+        if m in _CH_MONTHS:
+            date = '%s-%02d-01' % (year, _CH_MONTHS.index(m) + 1)
+            price = float(value.replace(',', '.'))
+            if points.get(date, price) != price or price <= 0:
+                raise ValueError('Invalid Swiss quote for ' + date)
+            points[date] = price
+    if len(points) < 12:
+        raise ValueError('Missing Swiss price history')
+    return [[date, points[date]] for date in sorted(points)]
+
+
+@lru_cache(maxsize=1)
+def _ama_report(url):
+    from pypdf import PdfReader
+    page = _alpine_page(_alpine_download(url))
+    for href, label in page.links:
+        if 'großhandelspreise für obst und gemüse' in ' '.join(label.lower().split()):
+            link = urljoin(url, href)
+            if link.startswith('https://www.ama.at/'):
+                pdf = PdfReader(BytesIO(_alpine_download(link)))
+                return pdf.pages[1].extract_text(extraction_mode='layout')
+    raise ValueError('Missing AMA wholesale report')
+
+
+def _austrian_prices(series, report):
+    # Page 2 gives Class I prices for the rolling 13 months. Ignore both percentage columns.
+    letters = report.split('Chinakohl', 1)[0]
+    years = re.findall(r'\b20\d{2}\b', letters)
+    months = re.findall(r'\b(Jän|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)(?:i)?\b', letters)
+    if 'Konventionell' not in letters or len(months) != 13 or len(years) != 2 or int(years[1]) != int(years[0])+1:
+        raise ValueError('Unexpected Austrian period or price type')
+    start = _AT_MONTHS.index(months[0])
+    if months != (_AT_MONTHS*2)[start:start+13]:
+        raise ValueError('Missing month in AMA report')
+    unit = {'€/head': 'Stk', '€/kg': 'kg'}[series['unit']]
+    name = _AT_ROW[series['crop']] + ' (' + unit + ')'
+    for line in report.splitlines():
+        line = ' '.join(line.split())
+        if not line.startswith(name + ' '):
+            continue
+        cells = line[len(name):].split()
+        if len(cells) != 15:
+            raise ValueError('Unexpected AMA columns for ' + name)
+        points = []
+        for i, cell in enumerate(cells[:13]):
+            date = '%s-%02d-01' % (years[(start+i)//12], 1+(start+i)%12)
+            if cell in ('-', '–', '−'):
+                continue
+            if not re.fullmatch(r'\d+,\d{2}', cell) or float(cell.replace(',', '.')) <= 0:
+                raise ValueError('Invalid AMA quote for ' + date)
+            points.append([date, float(cell.replace(',', '.'))])
+        return points
+    raise ValueError('Missing AMA row for ' + name)
+
+
+def fetch_alpine(series):
+    """Return monthly points in ascending order. Merge on date to retain older data."""
+    url = series['url']
+    if series['country'] == 'CH' and url.startswith('https://aromakompass.ch/preisradar/'):
+        return _swiss_prices(series, _alpine_download(url))
+    if series['country'] == 'AT' and url == 'https://www.ama.at/marktinformationen/obst-und-gemuse/preise':
+        return _austrian_prices(series, _ama_report(url))
+    raise ValueError('Unexpected Alpine source')
+"""Refresh Rungis wholesale averages from the rolling FranceAgriMer RNM tables."""
+import re
+from datetime import datetime
+from html.parser import HTMLParser
+from urllib.request import Request, urlopen
+
+# A new origin or variety at the same URL must not silently replace an existing series.
+_FR_REFERENCE = {
+    'Iceberg': ('laitue iceberg espagne', 10),
+    'Lettuce': ('laitue batavia blonde france', 12),
+    'Broccoli': ('chou brocoli france', 1),
+    'Cauliflower': ('chou fleur france couronné', 6),
+    'Celery': ('céleri-branche vert france', 1),
+    'Onions': ('oignon jaune france', 1),
+}
+
+
+class _FrText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.skip = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style'):
+            self.skip = True
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style'):
+            self.skip = False
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def _parse_fr(series, html):
+    reference, pack = _FR_REFERENCE[series['crop']]
+    parser = _FrText()
+    parser.feed(html)
+    parser.close()
+    body = ' '.join(' '.join(parser.parts).casefold().split())
+    # Check the description and quoted pack in the history section, not related links.
+    section = body.rpartition('historique hebdomadaire à rungis')[2]
+    heading, _, rows = section.partition('semaine du')
+    header, _, prices = rows.partition('variation')
+    unit = 'kg' if pack == 1 else str(pack) + ' pièces'
+    if (reference not in heading or not re.search(r'/\s*' + unit + r'\b', header)
+            or series['unit'] != ('€/kg' if pack == 1 else '€/head')):
+        raise ValueError('Unexpected Rungis reference or pack for ' + series['crop'])
+    points = {}
+    # Text is valid both in HTML table cells and in the accessible text export.
+    pattern = r'\b(\d{2}/\d{2}/\d{4})\s*[|]?\s*(\d+,\d{2})(?!\d)'
+    for day, value in re.findall(pattern, prices):
+        d = datetime.strptime(day, '%d/%m/%Y').date()
+        price = round(float(value.replace(',', '.')) / pack, 6)
+        if d.weekday() != 0 or price <= 0 or points.get(d, price) != price:
+            raise ValueError('Inconsistent Rungis quote for ' + day)
+        points[d] = price
+    if not points:
+        raise ValueError('No Rungis weekly quotes for ' + series['crop'])
+    return [[d.isoformat(), points[d]] for d in sorted(points)]
+
+
+def fetch_fr(series):
+    """Return [[week_start, quote], ...] ordered by Monday in €/head or €/kg."""
+    url = series['url']
+    if not url.startswith('https://optiratio.fr/observatoire/prix-'):
+        raise ValueError('Unexpected Rungis source')
+    req = Request(url, headers={'User-Agent': 'USDA-MOSTLY weekly produce dashboard'})
+    with urlopen(req, timeout=25) as response:
+        return _parse_fr(series, response.read().decode('utf-8'))
+"""German BLE wholesale prices. Run with Poppler's pdftotext installed."""
+import re
+import subprocess
+import warnings
+import xml.etree.ElementTree as ET
+from datetime import date, timedelta
+from urllib.request import Request, urlopen
+
+# Commodity heading, presentation and pack in the German table must all match.
+_DE_ROWS = {
+    ('Eissalat', '/', 'Deutschland', '/'): ('Iceberg', 'German-grown'),
+    ('Eissalat', '/', 'Spanien', '/'): ('Iceberg', 'Spanish-grown'),
+    ('Eissalat', '/', 'Niederlande', '/'): ('Iceberg', 'Dutch-grown'),
+    ('Blumenkohl', '/', 'Deutschland', '6er'): ('Cauliflower', 'German-grown'),
+    ('Blumenkohl', '/', 'Frankreich', '6er'): ('Cauliflower', 'French-grown'),
+    ('Möhren', 'lose', 'Deutschland', '/'): ('Carrots', 'German-grown'),
+    ('Kopfsalat', '/', 'Deutschland', '/'): ('Butterhead', 'German-grown'),
+}
+
+
+def _de_page(page):
+    """Read word centers as page fractions, keeping empty columns in place."""
+    width, height = float(page.get('width')), float(page.get('height'))
+    for word in page.findall('.//{*}word'):
+        x = (float(word.get('xMin')) + float(word.get('xMax'))) / (2 * width)
+        y = (float(word.get('yMin')) + float(word.get('yMax'))) / (2 * height)
+        yield x, y, (word.text or '').strip()
+
+
+def _parse_de(xml, monday):
+    year, week, _ = monday.isocalendar()
+    found = {}
+    for page in ET.fromstring(xml).findall('.//{*}page'):
+        words = sorted(_de_page(page), key=lambda w: w[1])
+        # Validate this table's own week/year, not a filename or a previous year's column.
+        title = ''.join(t for x, y, t in sorted(words) if x < .43 and .02 < y < .05)
+        if not re.search(rf'KW0?{week}/{year}(?!\d)', title):
+            continue
+        heading = ' '.join(t for x, y, t in words if y < .14)
+        if 'Durchschnittspreis' not in heading or 'Erzeugnis' not in heading:
+            continue
+
+        # Four national columns followed by four cities. The target is x=851/1191
+        # on BLE's A4 page. Require the rotated header at that position and the
+        # first city to its right, so a layout change can't silently shift prices.
+        current = ' '.join(t for x, y, t in words if .685 < x < .741 and .07 < y < .142)
+        city = ''.join(t for x, y, t in words if .743 < x < .799 and .07 < y < .142)
+        if str(year) not in current or not re.search(rf'(?<!\d)0?{week}\.', current) or 'Frankfurt' not in city:
+            continue
+
+        product = None
+        for x, y, token in words:
+            if not .142 < y < .96:
+                continue
+            if x < .24 and token not in ('/', 'lose', '*') and token[0:1].isalpha():
+                # Clear on any other heading, including "Bunte Salate".
+                product = token.rstrip('*')
+            if not (.24 < x < .43 and token in ('Deutschland', 'Spanien', 'Niederlande', 'Frankreich')):
+                continue
+            row = [(a, val) for a, b, val in words if abs(b-y) < .004]
+            form = ''.join(val for a, val in sorted(row) if a < .24)
+            pack = ''.join(val for a, val in sorted(row) if .43 < a < .515)
+            key = _DE_ROWS.get((product, form, token, pack))
+            if key is None:
+                continue
+            # Never infer a value from the number of cells on this row.
+            values = [v for a, v in row if .700 < a < .728]
+            if not values or values in (['-'], ['–'], ['—']):
+                continue
+            if len(values) != 1 or not re.fullmatch(r'[1-9]\d{0,3}', values[0]):
+                raise ValueError(f'Unexpected BLE price for {key}')
+            price = int(values[0]) / 100
+            if found.setdefault(key, price) != price:
+                raise ValueError(f'Conflicting BLE prices for {key}')
+    if not found:
+        raise ValueError(f'No verified BLE national quotes for ISO {year}-W{week:02}')
+    return found
+
+
+def _de_report(monday):
+    week = monday.isocalendar().week
+    errors = []
+    for host in ('www.bmel-statistik.de', 'bmel-statistik.de'):
+        url = f'https://{host}/fileadmin/daten/0010{week:02d}0-0000.pdf'
+        try:
+            req = Request(url, headers={'User-Agent': 'USDA-MOSTLY/1.0 (weekly vegetable prices)'})
+            with urlopen(req, timeout=20) as response:
+                pdf = response.read(12_000_001)
+            if not pdf.startswith(b'%PDF-') or len(pdf) > 12_000_000:
+                raise ValueError('Expected a BLE report PDF')
+            xml = subprocess.run(
+                ['pdftotext', '-bbox-layout', '-enc', 'UTF-8', '-', '-'],
+                input=pdf, capture_output=True, check=True, timeout=30,
+            ).stdout
+            return _parse_de(xml, monday)
+        except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as exc:
+            errors.append(f'{host}: {exc}')
+    warnings.warn(f'BLE {monday} not available. ' + ' | '.join(errors))
+    return {}
+
+
+def fetch_de():
+    """Return the last four completed reporting weeks, oldest first, for merging by Monday."""
+    today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    # Publications cover Monday to Friday. On weekends include the week just ended.
+    if today.weekday() >= 5:
+        monday += timedelta(weeks=1)
+    result = {key: [] for key in _DE_ROWS.values()}
+    for offset in range(4, 0, -1):
+        day = monday - timedelta(weeks=offset)
+        for key, price in _de_report(day).items():
+            result[key].append([day.isoformat(), price])
+    return result
+"""Refresh European report data independently of the US spreadsheet."""
+from pathlib import Path
+from datetime import date
+import json
+import math
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+
+def key(s):
+    return (s['country'], s['crop'], s['label'])
+
+
+def history(series, previous=None):
+    result = {key(s): {p[0]: p for p in s['points']} for s in series}
+    if previous:
+        if previous['version'] != 1:
+            raise ValueError('Unknown history version')
+        for src in previous['series']:
+            if key(src) not in result:
+                continue
+            result[key(src)].update({p[0]: p for p in src['points']})
+    return result
+
+
+def validated(series, rows, today):
+    # Period, range shape and price scale must match the verified series.
+    expected = len(series['points'][0])
+    checked = {}
+    for row in rows:
+        t = date.fromisoformat(row[0])
+        if t > today or t < date(2000, 1, 1):
+            continue
+        if (t.weekday()!=0 if series['frequency']=='Weekly' else t.day!=1):
+            raise ValueError('Misaligned reporting date')
+        if len(row)!=expected or not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in row[1:]):
+            raise ValueError('Missing quote')
+        if row[1]>row[-1] or row[-1]>(500 if series['unit']=='€/100 kg' else 80):
+            raise ValueError('Check price units')
+        if checked.setdefault(row[0], row)!=row:
+            raise ValueError('Duplicate date with conflicting prices')
+    return checked
+
+
+def collect_country(job):
+    country, items = job
+    results = {}
+    errors = []
+    try:
+        if country == 'ES':
+            batch = fetch_es()
+        elif country == 'DE':
+            batch = fetch_de()
+    except Exception as exc:
+        return {}, [f'{country} {type(exc).__name__}: {str(exc)[:180]}']
+    for series in items:
+        try:
+            if country == 'ES':
+                points = batch[series['crop']]
+            elif country == 'DE':
+                points = batch[(series['crop'],series['label'])]
+            elif country == 'NL':
+                points = fetch_nl(series)
+            elif country == 'FR':
+                points = fetch_fr(series)
+            else:
+                points = fetch_alpine(series)
+            results[key(series)] = validated(series, points, date.today())
+        except Exception as exc:
+            errors.append(f"{country} {series['crop']} {type(exc).__name__}: {str(exc)[:160]}")
+    return results, errors
+
+
+def run():
+    html = Path('index.html').read_text(encoding='utf-8')
+    seed = json.loads(re.search(r'<script id="euData" type="application/json">(.*?)</script>',html).group(1))
+    previous = json.loads(Path('previous.json').read_text()) if Path('previous.json').is_file() else None
+    if previous:
+        for series in previous['series']:
+            validated(series, series['points'], date.today())
+    source = seed['series']
+    saved = history(source, previous)
+    groups = {c:[s for s in source if s['country']==c] for c in ('ES','DE','AT','CH','NL','FR')}
+    reports = []
+    ok = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for (country,items),(new, errors) in zip(groups.items(),pool.map(collect_country, groups.items())):
+            for err in errors:
+                print('Warning:', ' '.join(err.split()))
+            added, found = 0, 0
+            for sid, incoming in new.items():
+                for t, row in incoming.items():
+                    found += 1
+                    # Append only. A revision to an old published price needs review.
+                    if t not in saved[sid]:
+                        saved[sid][t] = row
+                        added += 1
+            if found:
+                ok.append(country)
+            else:
+                print(f'::warning::{country} returned no usable quotes. Previous prices retained.')
+            line = f'{country} | {found} | {added} | {len(errors)}'
+            reports.append(line)
+            print(line)
+    today = date.today().isoformat()
+    for s in source:
+        dic = saved[key(s)]
+        s['points'] = [dic[d] for d in sorted(dic)]
+    package = dict(version=1,asOf=today,series=source,checked=ok)
+    Path('europe.json').write_text(json.dumps(package,ensure_ascii=False,separators=(',',':'))+'\n',encoding='utf-8')
+    if os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as log:
+            print('## European vegetables · '+today+'\n\nMarket | Prices read | New records | Errors\n---|---:|---:|---:\n'+'\n'.join(reports),file=log)
+    if not ok:
+        raise RuntimeError('All sources unavailable, keeping the previous feed')
+
+
+if __name__ == '__main__':
+    run()
+
