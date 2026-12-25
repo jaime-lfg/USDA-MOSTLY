@@ -6,9 +6,10 @@ previous values when a source is missing or a report fails validation.
 import re
 import subprocess
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
+from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 ES_ARCHIVE = "https://esam.carm.es/observatorio-precios/informes-semanales-de-precios-campo/"
@@ -129,32 +130,39 @@ def fetch_nl(series):
 
 
 def _es_links(html):
-    links = []
-    for href in _Page(html).links:
-        url = urljoin(ES_ARCHIVE, href)
-        u = urlsplit(url)
-        if u.scheme != "https" or u.hostname not in {"esam.carm.es", "wpges-esam.carm.es"}:
+    # The archive repeats links in headings. Read the report paths from
+    # both rendered anchors and the escaped content and pin the host.
+    text = unquote(unescape(html)).replace(r"\/", "/")
+    links = {}
+    pattern = r"(/wp-content/uploads/20\d\d/\d\d/PRECIOS[-_]CAMPO[-_]SEMANA[-_](\d{1,2})[a-z]?[-_](20\d\d)(?:-\d+)?\.pdf)"
+    for path, w, y in re.findall(pattern, text, re.I):
+        try:
+            day = date.fromisocalendar(int(y), int(w), 1)
+        except ValueError:
             continue
-        if not re.search(r"/PRECIOS[-_]CAMPO[-_]SEMANA[^/]*\.pdf$", u.path, re.I):
-            continue
-        if url not in links:
-            links.append(url)
-    if not links:
-        raise ValueError("No ESAM weekly reports found")
-    # The archive links some headings to a previous week's PDF. Sort by
-    # upload year and reported week, then validate dates from PDF headers.
-    def key(url):
-        m = re.search(r"/(20\d\d)/\d\d/[^/]*SEMANA[-_](\d{1,2})", url, re.I)
-        return tuple(map(int, m.groups())) if m else (0, 0)
-    return sorted(links, key=key, reverse=True)[:3]
+        links.setdefault(day, path)
+    return links
+
+
+def _es_paths(today, links):
+    # Most reports are filed the following week. Look up the last three
+    # complete weeks directly if the index is unavailable or delayed.
+    known = {date(2026, 12, 14): '51a_2026', date(2026, 11, 30): '49_2026-1'}
+    monday = today - timedelta(days=today.weekday())
+    for offset in range(1, 4):
+        day = monday - timedelta(weeks=offset)
+        y, w, _ = day.isocalendar()
+        name = known.get(day, f'{w:02d}_{y}')
+        path = f'/wp-content/uploads/{day+timedelta(weeks=1):%Y/%m}/PRECIOS-CAMPO-SEMANA-{name}.pdf'
+        yield day, links.get(day, path)
 
 
 def _es_report(raw):
     # Some PDF fonts emit separate accents and dotless i, or an fi ligature.
     raw = raw.replace("´", "").replace("˜", "").replace("ı", "i")
     raw = "".join(c for c in unicodedata.normalize("NFKD", raw) if not unicodedata.combining(c))
-    lines = [" ".join(s.lower().split()) for s in raw.splitlines()]
-    dates = {_monday(y, w) for w, y in re.findall(r"semana:\s*(\d{1,2})\s+a\s*n\s*o:\s*(20\d\d)", " ".join(lines))}
+    lines = [re.sub(r"\s*/\s*", "/", " ".join(s.lower().split())) for s in raw.splitlines()]
+    dates = {_monday(y, w) for w, y in re.findall(r"semana\s*:\s*(\d{1,2})\s+a\s*n\s*o\s*:\s*(20\d\d)", " ".join(lines))}
     if len(dates) != 1:
         raise ValueError("Missing or inconsistent Murcia report date")
     day = dates.pop()
@@ -171,23 +179,47 @@ def _es_report(raw):
     return day, {crop: values[day] for crop, values in quotes.items()}
 
 
+def _es_pdf(url, expected):
+    pdf = _download(url)
+    if not pdf.startswith(b"%PDF"):
+        title = re.search(rb'<title>([^<>]{1,80})</title>', pdf, re.I)
+        label = title[1].decode('utf-8', 'replace') if title else 'no title'
+        raise ValueError(f"Expected a PDF, received {len(pdf)} bytes ({label})")
+    raw = subprocess.run(
+        ["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"],
+        input=pdf, capture_output=True, check=True, timeout=15,
+    ).stdout.decode("utf-8")
+    day, prices = _es_report(raw)
+    if day != expected.isoformat():
+        raise ValueError(f"Report date {day} differs from filename")
+    return prices
+
+
 def fetch_es():
-    """Return up to three recent Murcia quotes per crop, with no gap filling."""
-    archive = _download(ES_ARCHIVE).decode("utf-8")
+    """Read the last three complete weeks, validating each PDF independently."""
+    links = {}
+    try:
+        archive = _download(ES_ARCHIVE).decode("utf-8", "replace")
+        links = _es_links(archive)
+        print(f'Murcia index: {len(archive)} characters, {len(links)} dated PDFs')
+    except (OSError, ValueError) as exc:
+        print('Murcia index unavailable:', ' '.join(str(exc).split())[:100])
     result = {crop: {} for crop, unit in ES_ROWS.values()}
-    for url in _es_links(archive):
-        pdf = _download(url)
-        if not pdf.startswith(b"%PDF"):
-            raise ValueError("Expected a Murcia PDF at " + url)
-        raw = subprocess.run(
-            ["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"],
-            input=pdf, capture_output=True, check=True, timeout=15,
-        ).stdout.decode("utf-8")
-        day, prices = _es_report(raw)
-        for crop, pair in prices.items():
-            if result[crop].setdefault(day, pair) != pair:
-                raise ValueError("Conflicting Murcia quotes for " + day)
+    for day, path in _es_paths(date.today(), links):
+        for host in ('esam.carm.es', 'wpges-esam.carm.es'):
+            try:
+                prices = _es_pdf('https://' + host + path, day)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                print(f'Murcia {day} {host}:', ' '.join(str(exc).split())[:160])
+                continue
+            for crop, pair in prices.items():
+                result[crop][day.isoformat()] = pair
+            break
+    if not any(result.values()):
+        raise ValueError("No valid Murcia reports for the last three weeks")
     return {crop: _points(quotes) for crop, quotes in result.items()}
+
+
 """Refresh monthly Swiss retail and Austrian wholesale prices."""
 import re
 from functools import lru_cache
