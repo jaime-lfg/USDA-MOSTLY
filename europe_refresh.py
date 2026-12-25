@@ -5,6 +5,7 @@ previous values when a source is missing or a report fails validation.
 """
 import re
 import subprocess
+import time
 import unicodedata
 from datetime import date, timedelta
 from html import unescape
@@ -38,8 +39,11 @@ NL_ROWS = {
 }
 
 
-def _download(url):
-    req = Request(url, headers={"User-Agent": "USDA-MOSTLY/1.0 (weekly vegetable prices)"})
+def _download(url, language=None):
+    headers = {"User-Agent": "USDA-MOSTLY/1.0 (weekly vegetable prices)"}
+    if language:
+        headers.update({"Accept-Language": language, "Accept": "text/html,application/xhtml+xml"})
+    req = Request(url, headers=headers)
     with urlopen(req, timeout=25) as response:
         data = response.read(10_000_001)
     if len(data) > 10_000_000:
@@ -95,7 +99,7 @@ class _Page(HTMLParser):
 def _nl_quotes(html, crop):
     _, heading, detail = NL_ROWS[crop]
     page = _Page(html)
-    text = " ".join(page.parts).lower().replace("\u00ad", "")
+    text = unicodedata.normalize("NFKC", " ".join(page.parts)).lower().translate(dict.fromkeys(map(ord, "\u00ad\u200b\ufeff")))
     market = None
     active = False
     selected = []
@@ -109,7 +113,8 @@ def _nl_quotes(html, crop):
         elif active and line:
             selected.append(line)
     if detail not in "".join(selected).replace(" ", ""):
-        raise ValueError("Missing Emmeloord grade information for " + crop)
+        raise ValueError(f"Missing Emmeloord grade for {crop} ({len(html)} characters, "
+                         f"{text.count('emmeloord')} market labels, {len(selected)} selected lines)")
     quotes = {}
     for line in selected:
         match = re.search(r"\b(20\d\d)\s*[-–]\s*(\d{1,2})\s+(\d+,\d{2})\s+(\d+,\d{2})(?:\s|$)", line)
@@ -126,7 +131,15 @@ def fetch_nl(series):
     crop = series["crop"]
     if series.get("unit", "€/100 kg") != "€/100 kg" or series.get("label", "Emmeloord") != "Emmeloord":
         raise ValueError("Incorrect Dutch market or unit")
-    return _nl_quotes(_download(NL_BASE + NL_ROWS[crop][0]).decode("utf-8"), crop)
+    url = NL_BASE + NL_ROWS[crop][0]
+    # The public archive sometimes returns a page without the price tables.
+    # Retry once in Dutch and always require the same Emmeloord product grade.
+    try:
+        return _nl_quotes(_download(url).decode("utf-8"), crop)
+    except (ValueError, OSError) as exc:
+        print('Retrying LNCN:', ' '.join(str(exc).split())[:135])
+        time.sleep(3)
+        return _nl_quotes(_download(url, 'nl-NL,nl;q=0.9').decode("utf-8"), crop)
 
 
 def _es_links(html):
@@ -199,7 +212,7 @@ def fetch_es():
     """Read the last three complete weeks, validating each PDF independently."""
     links = {}
     try:
-        archive = _download(ES_ARCHIVE).decode("utf-8", "replace")
+        archive = _download(ES_ARCHIVE, "es-ES,es;q=0.9").decode("utf-8", "replace")
         links = _es_links(archive)
         print(f'Murcia index: {len(archive)} characters, {len(links)} dated PDFs')
     except (OSError, ValueError) as exc:
@@ -625,10 +638,12 @@ def run():
     groups = {c:[s for s in source if s['country']==c] for c in ('ES','DE','AT','CH','NL','FR')}
     reports = []
     ok = []
+    unavailable = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         for (country,items),(new, errors) in zip(groups.items(),pool.map(collect_country, groups.items())):
             for err in errors:
                 print('Warning:', ' '.join(err.split()))
+            unavailable.extend(key(s) for s in items if key(s) not in new)
             added, found = 0, 0
             for sid, incoming in new.items():
                 for t, row in incoming.items():
@@ -648,7 +663,7 @@ def run():
     for s in source:
         dic = saved[key(s)]
         s['points'] = [dic[d] for d in sorted(dic)]
-    package = dict(version=1,asOf=today,series=source,checked=ok)
+    package = dict(version=1,asOf=today,series=source,checked=ok,unavailable=unavailable)
     Path('europe.json').write_text(json.dumps(package,ensure_ascii=False,separators=(',',':'))+'\n',encoding='utf-8')
     if os.getenv('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as log:

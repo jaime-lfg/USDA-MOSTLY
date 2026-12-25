@@ -460,6 +460,7 @@
         .eu-hero,.eu-heading,.eu-foot {justify-content:space-between;gap:8px}
         .eu-hero h2 {font-size:20px;letter-spacing:-.3px;font-weight:600}
         #euBasis,#euDate,.eu-heading>span,.eu-key,.eu-foot,#euCompareHelp,.eu-source {font-size:12px;color:var(--eu-text)}
+        #euNotice {font-size:12px;color:#f9bf79;margin-top:8px}
         #euBasis {margin-top:2px}
         #euPeriod button {color:#afbac7;font-size:12px;line-height:26px;min-width:42px;border-radius:6px}
         #euPeriod button[aria-pressed=true] {background:var(--bg-hover);color:white}
@@ -970,6 +971,7 @@
                     <div id="euOrigins" role="group" aria-label="Growing origin"></div>
                     <div class="eu-quote"><strong id="euPrice"></strong><span id="euUnit"></span><span id="euDelta"></span></div>
                     <p id="euDate"></p>
+                    <p id="euNotice" role="status" hidden></p>
                     <div class="eu-key"><span id="euPrimary"></span><span id="euBand">Low to high</span><button id="euRemove" title="Remove comparison" hidden></button><span id="euCount"></span></div>
                     <div class="eu-plot"><canvas id="euChart" role="img"></canvas></div>
                     <div class="eu-source"><p id="euNotes"></p><a id="euLink" target="_blank" rel="noopener noreferrer"></a><span id="euOtherLink"></span></div>
@@ -1963,12 +1965,22 @@
             }
             const countryForHash=()=>location.hash.match(/^#europe\/([a-z]{2})$/i)?.[1].toUpperCase();
             let selected=data[0],other=null,months=12,chart=null,synced='',lastCheck=0,loading=false;
+            let unavailable=new Set();
             const matching=s=>data.filter(r=>r.country===s.country && r.crop===s.crop);
             const similar=(a,b)=>cropName(a)===cropName(b);
             const compatible=(a,b)=>similar(a,b)&&a.unit===b.unit&&a.stage===b.stage&&a.frequency===b.frequency;
             function byCountry(code){
                 const local=data.filter(s=>s.country===code);
                 return local.find(s=>similar(s,selected)) || local[0];
+            }
+            function openCountry(code){
+                const s=byCountry(code);
+                selected=s;
+                // Show the two main iceberg seasons when entering the annual German chart.
+                other=code==='DE' && s.crop==='Iceberg' && (months===12||months===0)
+                    ? matching(s).find(r=>r.label==='Spanish-grown' && r!==s && compatible(s,r)) || null
+                    : null;
+                render();
             }
             function choose(s,scroll=false){
                 if(!s)return;
@@ -2019,6 +2031,7 @@
                 el('euRemove').hidden=!other;
                 el('euRemove').textContent=other?marketLabel(other)+' ×':'';
                 el('euCount').textContent=rows.length+' '+(rows.length===1?'report':'reports');
+                el('euCount').hidden=!!other;
                 canvas.setAttribute('aria-label',[getName(s),cropName(s),s.label,s.unit,el('euCount').textContent].join(' · '));
                 if(chart)chart.destroy();
                 if(typeof Chart==='undefined'){el('euCount').textContent='Use the price history table below';return}
@@ -2122,6 +2135,9 @@
                 }
                 el('euDate').textContent=(month(s)?'':'Week of ')+period(s,p[0])+(band?' · Midpoint of '+fmt(s,p[1])+' – '+fmt(s,p[2]):'');
                 el('euNotes').textContent=s.notes;
+                const stale=[s,other].filter(z=>z&&unavailable.has(id(z)));
+                el('euNotice').hidden=!stale.length;
+                el('euNotice').textContent=stale.length?'Showing saved prices for '+stale.map(marketLabel).join(' and ')+'. The last update could not verify this report.':'';
                 const a=link(s);a.id='euLink';el('euLink').replaceWith(a);
                 el('euOtherLink').replaceChildren(...(other&&other.url!==s.url?[link(other)]:[]));
                 draw(s,frame);
@@ -2145,6 +2161,9 @@
                     return Array.from(points.values()).sort((a,b)=>a[0].localeCompare(b[0]));
                 });
                 data.forEach((s,i)=>s.points=changes[i]);
+                const checked=Array.isArray(feed.checked)?feed.checked:Object.keys(markets);
+                unavailable=new Set((Array.isArray(feed.unavailable)?feed.unavailable:[]).filter(Array.isArray).map(k=>k.join('|')));
+                for(const s of data)if(!checked.includes(s.country))unavailable.add(id(s));
                 synced=feed.asOf;return true;
             }
             async function check(){
@@ -2161,7 +2180,7 @@
             }
             function setup(){
                 for(const [code,[name,flag]] of Object.entries(markets)){
-                    const b=button(null,()=>choose(byCountry(code)),false);
+                    const b=button(null,()=>openCountry(code),false);
                     const icon=node('span',flag);icon.setAttribute('aria-hidden','true');b.dataset.market=code;b.append(icon,name);el('euCountries').append(b);
                 }
                 for(const b of el('euPeriod').children)b.onclick=()=>{months=+b.dataset.months;render()};
@@ -2170,7 +2189,7 @@
             }
             function open(){
                 const code=countryForHash();
-                if(markets[code]&&selected.country!==code)choose(byCountry(code));
+                if(markets[code]&&selected.country!==code)openCountry(code);
                 else render();
                 check();
             }
