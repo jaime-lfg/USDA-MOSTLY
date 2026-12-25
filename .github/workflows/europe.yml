@@ -1,0 +1,76 @@
+name: Europe weekly prices
+on:
+  schedule:
+    - cron: '17 6 * * 6'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/europe.yml'
+      - 'europe_refresh.py'
+permissions:
+  contents: read
+concurrency: europe-vegetable-feed
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Load the existing price history
+        run: |
+          if git show-ref --verify --quiet refs/remotes/origin/europe-data; then
+            git show origin/europe-data:europe.json > previous.json
+          fi
+      - name: Prepare report readers
+        run: |
+          if ! command -v pdftotext; then
+            sudo apt-get -qq update
+            sudo apt-get install -y poppler-utils
+          fi
+          python3 -m venv .venv
+          .venv/bin/python -m pip install 'pypdf>=6,<8'
+      - name: Collect and validate public vegetable reports
+        run: .venv/bin/python europe_refresh.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: europe-prices
+          path: europe.json
+          if-no-files-found: error
+          retention-days: 2
+  publish:
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select only the Europe data branch
+        run: |
+          if git show-ref --verify --quiet refs/remotes/origin/europe-data; then
+            git switch --track origin/europe-data
+          else
+            git switch --orphan europe-data
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: europe-prices
+      - name: Publish the updated JSON
+        run: |
+          test "$(git branch --show-current)" = europe-data
+          test -s europe.json
+          python3 -m json.tool europe.json > /dev/null
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- europe.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh European vegetable prices' -- europe.json
+            git push origin HEAD:refs/heads/europe-data
+          fi
