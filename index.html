@@ -307,6 +307,10 @@
         }
         .footer-text { font-size: 0.75rem; color: var(--text-muted); }
         .footer-text a { color: var(--blue); text-decoration: none; }
+        /* A sidebar sparkline can retain its previous canvas width after a resize. */
+        .main-layout .sidebar { min-width:0; }
+        .main-layout canvas { max-width:100%; }
+        .main-layout .chart-header { scroll-margin-top:18px; }
         .main-layout .chart-section:has(#regionSummary:not([hidden])) { font-variant-numeric:tabular-nums; }
         .chart-section:has(#regionSummary:not([hidden])) .chart-header { margin-bottom:18px; }
         .chart-section:has(#regionSummary:not([hidden])) .chart-container { height:clamp(285px,33vh,365px); margin-top:10px; }
@@ -368,6 +372,9 @@
             .region-days { display:none; }
         }
         @media (max-width:560px) {
+            .section-toggle { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
+            .chart-section:has(#regionSummary:not([hidden])) #currentPrice { font-size:2.15rem; }
+            .chart-section:has(#regionSummary:not([hidden])) .price-row { gap:8px; }
             .region-columns { display:none; }
             .region-intro { padding:15px 0 9px; }
             .region-detail { grid-template-columns:minmax(92px,1fr) minmax(55px,1fr) 68px 9px; grid-template-rows:auto auto; gap:1px 6px; padding:9px 2px 9px 0; }
@@ -381,6 +388,10 @@
             .region-top { font-size:11px; }
             #regionLegend { gap:5px 12px; }
             .chart-section:has(#regionSummary:not([hidden])) .chart-container { height:265px; }
+        }
+        @media (max-width:360px) {
+            .region-detail { grid-template-columns:minmax(0,1fr) 58px 68px 9px; gap:1px 4px; }
+            .chart-section:has(#regionSummary:not([hidden])) #priceChange { flex-direction:column; gap:1px; }
         }
         .veg-regions { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; margin:0 0 12px; }
         .veg-regions[hidden], .veg-note[hidden] { display:none; }
@@ -1284,7 +1295,13 @@
                 const detail=part('button','region-detail','');
                 detail.type='button';
                 detail.title='View '+name;
-                detail.onclick=()=>setVegRegion(s.key);
+                detail.onclick=()=>{
+                    setVegRegion(s.key);
+                    const selector=document.getElementById('regionSelect');
+                    const header=selector.closest('.chart-header');
+                    selector.focus({preventScroll:true});
+                    if (header.getBoundingClientRect().top<0) header.scrollIntoView({block:'start'});
+                };
                 const trace=part('span','region-trace','');
                 trace.append(regionTrace(s,min,max,low,high));
                 const date=part('span','region-date',vegDate(last.t)+(last.date.slice(0,4)!==String(new Date(max).getFullYear()) ? ', '+last.date.slice(0,4) : ''));
