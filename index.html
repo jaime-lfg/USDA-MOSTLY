@@ -2030,7 +2030,13 @@
             let selected=data[0],other=null,months=12,chart=null,synced='',lastCheck=0,loading=false;
             let unavailable=new Set();
             const matching=s=>data.filter(r=>r.country===s.country && r.crop===s.crop);
-            const similar=(a,b)=>cropName(a)===cropName(b)||(/onions/i.test(a.crop)&&/onions/i.test(b.crop));
+            const isOnion=s=>/onions/i.test(s.crop);
+            const similar=(a,b)=>cropName(a)===cropName(b)||(isOnion(a)&&isOnion(b));
+            const quoteLabel=s=>{
+                const crop=cropName(s);
+                if(!isOnion(s)||crop==='Onions'||s.label===crop)return s.label;
+                return crop+' · '+s.label.replace(/ · Yellow$/,'');
+            };
             const compatible=(a,b)=>cropName(a)===cropName(b)&&a.unit===b.unit&&a.stage===b.stage&&a.frequency===b.frequency&&
                 (!annual(a)||(a.country===b.country&&a.label.startsWith('Pfeifer')&&b.label.startsWith('Pfeifer')))&&
                 (!['Cucumbers','Bell peppers','Potatoes','Asparagus','Tomatoes','Red beets'].includes(a.crop)||a.country===b.country);
@@ -2103,7 +2109,7 @@
             function openCountry(code,request){
                 const local=data.filter(s=>s.country===code);
                 const target=request&&local.find(r=>slug(r)===request);
-                const match=local.find(r=>similar(r,selected))||local.find(r=>areaKey(r)&&areaKey(r)===areaKey(selected));
+                const match=local.find(r=>cropName(r)===cropName(selected))||local.find(r=>similar(r,selected))||local.find(r=>areaKey(r)&&areaKey(r)===areaKey(selected));
                 const primary=code==='DE'?choices(code,0)[0]:local[0];
                 choose(target||(!request&&(match||choices(code,groupOf(selected))[0]))||primary);
             }
@@ -2219,14 +2225,14 @@
             function compareList(s){
                 const list=[s,...data.filter(r=>s!==r&&similar(r,s))];
                 el('euCompare').hidden=list.length<2;
-                el('euCompareTitle').textContent=cropName(s)+' across markets';
+                el('euCompareTitle').textContent=(isOnion(s)?'Onions':cropName(s))+' across markets';
                 let allow=false;
                 el('euRows').replaceChildren(...list.map(r=>{
                     const row=node('div'), p=latest(r);
                     const b=button(null,()=>choose(r,true),null,'eu-show');
                     b.setAttribute('aria-current',String(s===r));
                     const name=node('span',getName(r)),stage=node('span',r.stage),price=node('strong',fmt(r,mid(p)));
-                    name.append(node('small',r.label));stage.append(node('small',r.frequency));
+                    name.append(node('small',quoteLabel(r)));stage.append(node('small',r.frequency));
                     price.append(node('small',(p.length===3?'Midpoint · ':'')+'per '+unit(r)));
                     b.append(name,stage,node('span',period(r,p[0])),price);row.append(b);
                     if(s!==r&&compatible(s,r)){
@@ -2311,7 +2317,7 @@
                 if(loading||Date.now()-lastCheck<300000)return;
                 loading=true;
                 try{
-                    const resp=await fetch('https://raw.githubusercontent.com/jaime-lfg/USDA-MOSTLY/europe-data/europe.json?v=2',{cache:'no-cache',signal:AbortSignal.timeout(9000)});
+                    const resp=await fetch('https://raw.githubusercontent.com/jaime-lfg/USDA-MOSTLY/europe-data/europe.json?v=3',{cache:'no-cache',signal:AbortSignal.timeout(9000)});
                     if(resp.ok&&accept(await resp.json())){
                         lastCheck=Date.now();
                         if(state.section==='europe')render();
