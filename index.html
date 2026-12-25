@@ -307,6 +307,52 @@
         }
         .footer-text { font-size: 0.75rem; color: var(--text-muted); }
         .footer-text a { color: var(--blue); text-decoration: none; }
+        .veg-regions { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; margin:0 0 12px; }
+        .veg-regions[hidden], .veg-note[hidden] { display:none; }
+        .veg-regions button {
+            appearance:none; font:inherit; font-size:12px; font-weight:500; color:#adbac9;
+            background:var(--bg-card); border:1px solid var(--border); border-radius:6px;
+            padding:5px 10px; cursor:pointer; line-height:1.4;
+        }
+        .veg-regions .region-key {
+            display:inline-flex; align-items:center; gap:6px; border-color:transparent;
+            padding:4px 6px; background:transparent;
+        }
+        .region-key::before { content:''; width:14px; height:3px; border-radius:2px; background:var(--region); }
+        .veg-regions button[aria-pressed=true], .veg-regions button:hover {
+            background:var(--bg-hover); color:var(--text-primary); border-color:var(--region,#758496);
+        }
+        .veg-note { margin-top:12px; color:#a5afbd; font-size:12px; line-height:1.55; }
+        #vegGaps { position:absolute; inset:0; pointer-events:none; }
+        .veg-gap {
+            position:absolute; display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+            box-sizing:border-box; overflow:hidden; font-family:inherit;
+            font-weight:600; line-height:1.45; font-size:14px; padding:14px 2px 0;
+            color:#ffcc80; background:rgba(234,179,76,.075);
+            border:1px dashed rgba(240,185,88,.55); text-align:center; overflow-wrap:anywhere;
+        }
+        .veg-gap small { font-size:12px; color:#bdc4cd; font-weight:400; margin-top:2px; }
+        button.veg-gap { pointer-events:auto; cursor:pointer; }
+        button.veg-gap:hover, button.veg-gap:focus-visible { background:rgba(234,179,76,.15); border-color:#ffcc80; }
+        .veg-regions button:focus-visible, .veg-gap:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+        .main-layout .chart-section { min-width:0; }
+        .main-layout .price-display h2 { flex-wrap:wrap; }
+        .main-layout .shipping-point, .main-layout .price-meta, .main-layout .pack-size { color:#acb8c6; }
+        @media (max-width:640px) {
+            .container { padding:12px; }
+            .main-layout .chart-section { padding:14px; }
+            .main-layout .chart-header { margin-bottom:14px; gap:12px; }
+            .main-layout .time-controls { align-items:stretch; width:100%; }
+            .main-layout .time-btn { flex:1; padding:7px 3px; }
+            .main-layout .region-toggle select { flex:1; min-width:0; padding:7px; }
+            .main-layout .chart-container { height:310px; }
+            .veg-regions { gap:4px; }
+            .veg-regions .region-key { font-size:11px; }
+            .veg-gap { font-size:12px; }
+            .section-toggle { max-width:100%; flex-wrap:wrap; }
+            .section-btn { flex:auto; justify-content:center; padding:8px; }
+            .commodity-tabs .tab { padding:8px 10px; }
+        }
     </style>
 </head>
 <body>
@@ -740,14 +786,17 @@
                             <button class="time-btn" data-days="9999">All</button>
                         </div>
                         <div class="region-toggle">
-                            <span>Region:</span>
+                            <label for="regionSelect">Region</label>
                             <select id="regionSelect"></select>
                         </div>
                     </div>
                 </div>
+                <div id="vegRegions" class="veg-regions" role="group" aria-label="View by region" hidden></div>
                 <div class="chart-container">
-                    <canvas id="mainChart"></canvas>
+                    <canvas id="mainChart" role="img" aria-label="Price history"></canvas>
+                    <div id="vegGaps"></div>
                 </div>
+                <div id="vegNote" class="veg-note" aria-live="polite" hidden></div>
             </div>
             <div class="sidebar">
                 <div class="sidebar-section-title">Fresh Veg</div>
@@ -784,7 +833,7 @@
                 <div class="price-card vegetable" data-commodity="celery" data-section="vegetables">
                     <div class="card-header"><span class="card-title">Celery</span><span class="card-badge" id="badge-celery"></span></div>
                     <div class="card-price" id="price-celery">--</div>
-                    <div class="card-range">24s / hearts</div>
+                    <div class="card-range">24s / 30s / hearts</div>
                     <canvas class="card-sparkline" id="spark-celery"></canvas>
                 </div>
                 <div class="sidebar-section-title">Onions</div>
@@ -853,7 +902,7 @@
             hearts: { name: 'Romaine Hearts', color: '#a371f7', pack: 'hearts' },
             broccoli: { name: 'Broccoli', color: '#56d364', pack: '14s' },
             cauliflower: { name: 'Cauliflower', color: '#f0f6fc', pack: '12s' },
-            celery: { name: 'Celery', color: '#7ee787', pack: '24s / hearts' }
+            celery: { name: 'Celery', color: '#7ee787', pack: '24s / 30s / hearts' }
         };
         const ONIONS = {
             'onion-yellow': { name: 'Yellow Onions', color: '#d29922', pack: 'jumbo' },
@@ -881,19 +930,241 @@
         let mainChart = null, sparkCharts = {};
         // ── SEASONAL DEFAULTS ────────────────────────────────────────────────────────
         // Pattern-match against whatever keys exist in the dynamic dicts.
-        function getCurrentVegSeason() {
-            const m = new Date().getMonth() + 1;
-            const isWinter = [11,12,1,2,3].includes(m);
-            const patterns = isWinter
-                ? ['western-arizona', 'arizona', 'w-az', 'yuma', 'imperial', 'coachella']
-                : ['salinas', 'watsonville', 'santa-maria', 'oxnard'];
-            for (const pat of patterns) {
-                const match = Object.keys(VEG_REGIONS).find(k => k.includes(pat));
-                if (match) return { region: match, label: (isWinter ? 'Winter' : 'Summer') + ' • ' + VEG_REGIONS[match].name };
-            }
-            const fallback = Object.keys(VEG_REGIONS)[0] || 'unknown';
-            return { region: fallback, label: VEG_REGIONS[fallback]?.name || 'No data yet' };
+        // Keep dates local on the time axis and use one existing regional quote per crop/day.
+        const DAY_MS = 86400000;
+        const GAP_DAYS = 10;
+        const vegColors = {
+            'western-arizona':'#65d889', 'salinas-watsonville':'#64aeff',
+            'santa-maria':'#f0b958', 'south-central-ca':'#bf9dff',
+            'imperial':'#f88279', 'imperial-coachella':'#41d3cb',
+            'oxnard':'#ff94cb', 'imperial-w-az-combined':'#d1dd72'
+        };
+        const vegName = key => (VEG_REGIONS[key]?.name || key).toLowerCase()
+            .replace(/\b\w/g, c => c.toUpperCase()).replace(/\b(ca|az)\b/gi, s => s.toUpperCase());
+        const vegTime = day => new Date(day + 'T12:00:00').getTime();
+        const vegDate = t => new Date(t).toLocaleDateString('en-US',{ month:'short', day:'numeric' });
+        const vegGap = (a,b) => Math.round((b-a)/DAY_MS) >= GAP_DAYS;
+        const vegMoney = n => '$' + n.toFixed(2);
+
+        function vegPriority(crop, date) {
+            // Break ties only between regions with real quotes on this date.
+            const month = +date.slice(5,7);
+            const celery = crop === 'celery';
+            const winter = celery ? 'oxnard' : 'western-arizona';
+            const summer = 'salinas-watsonville';
+            const coastal = month >= (celery ? 6 : 4) && month <= 10;
+            return [...new Set([...(coastal ? [summer,winter] : [winter,summer]),
+                'imperial-w-az-combined','imperial-coachella','imperial','santa-maria',
+                'south-central-ca','oxnard','western-arizona'])];
         }
+
+        function vegSeries(crop, selection) {
+            const regions = state.data.vegetables?.[crop] || {};
+            const all = Object.entries(regions).map(([key,rows],i) => ({
+                key, color:vegColors[key] || 'hsl(' + (i*137 % 360) + ',65%,67%)',
+                rows:rows.filter(d => d.avg > 0 && Number.isFinite(d.avg)).map(d => ({...d,key,t:vegTime(d.date)}))
+            })).filter(s => s.rows.length).sort((a,b) => a.key.localeCompare(b.key));
+            const days = new Map();
+            for (const s of all) for (const d of s.rows) {
+                if (!days.has(d.date)) days.set(d.date, new Map());
+                days.get(d.date).set(s.key, d);
+            }
+            const dates = [...days.keys()].sort();
+            const combined = selection === 'all';
+            const single = !combined && selection !== 'auto';
+            const chosen = all.find(s => s.key === selection);
+            const rows = single ? (chosen?.rows || []) : dates.map(date => {
+                const options = days.get(date);
+                const quotes = [...options.values()];
+                if (!combined) {
+                    return options.get(vegPriority(crop,date).find(key => options.has(key))) || quotes[0];
+                }
+                // Each reporting region has one vote, independent of the number of package rows.
+                return { date, t:vegTime(date), count:quotes.length,
+                    avg:quotes.reduce((sum,d) => sum + d.avg,0)/quotes.length,
+                    low:Math.min(...quotes.map(d => d.low)), high:Math.max(...quotes.map(d => d.high)) };
+            });
+            return { all, dates, rows, combined, single, chosen };
+        }
+
+        function vegWindow(series) {
+            const end = new Date();
+            end.setHours(12,0,0,0);
+            const start = new Date(end);
+            start.setDate(start.getDate() - state.days);
+            const min = state.days >= 9999 && series.dates.length ? vegTime(series.dates[0]) : +start;
+            const max = Math.max(+end, min + DAY_MS);
+            const inWindow = d => d.t >= min && d.t <= max;
+            const period = series.rows.filter(inWindow);
+            const sources = series.all.map(s => ({...s, rows:s.rows.filter(inWindow)})).filter(s => s.rows.length);
+            const spans = [];
+            if (series.single && sources.length) {
+                // Don't suggest a switch outside the crop's recorded history.
+                const left = Math.max(min,vegTime(series.dates[0]));
+                const right = Math.min(max,vegTime(series.dates.at(-1)));
+                const boundaries = [left,...period.map(d=>d.t),right];
+                for (let i=1; i<boundaries.length; i++) {
+                    const a = boundaries[i-1], b = boundaries[i];
+                    if (!vegGap(a,b)) continue;
+                    const alternatives = sources.filter(s=>s.key!==state.region).map(s=>({
+                        key:s.key, n:s.rows.filter(d=>d.t>=a && d.t<=b).length
+                    })).filter(s=>s.n>=3).sort((x,y)=>y.n-x.n);
+                    // Prefer the seasonal hub if it covers at least 90% as many days as the leader.
+                    const priority = vegPriority(state.commodity, new Date((a+b)/2).toISOString());
+                    const best = priority.map(k=>alternatives.find(s=>s.key===k && s.n>=alternatives[0].n*0.9))
+                        .find(Boolean) || alternatives[0];
+                    spans.push({a,b,best});
+                }
+            }
+            return {min,max,period,sources,spans};
+        }
+
+        function setVegRegion(key) {
+            state.region = key;
+            updateUI();
+            updateAllCards();
+        }
+
+        // A real button over each unquoted interval supports mouse, touch and keyboard.
+        function vegGapLayer(spans) {
+            return {id:'seasonalGaps',afterLayout(chart) {
+                const layer = document.getElementById('vegGaps');
+                layer.replaceChildren();
+                const {top,bottom} = chart.chartArea;
+                const x = chart.scales.x;
+                for (const {a,b,best} of spans) {
+                    const left = x.getPixelForValue(a), width = x.getPixelForValue(b)-left;
+                    if (width < 3) continue;
+                    const panel = document.createElement(best ? 'button' : 'div');
+                    panel.className = 'veg-gap';
+                    Object.assign(panel.style, {left:left+'px', top:top+'px', width:width+'px', height:(bottom-top)+'px'});
+                    const range = vegDate(a)+' – '+vegDate(b);
+                    if (best) {
+                        const name = vegName(best.key);
+                        panel.type = 'button';
+                        panel.title = 'View '+name+' · '+range+' · '+best.n+' reporting days';
+                        panel.setAttribute('aria-label',panel.title);
+                        panel.textContent = width >= 140 ? '→ '+name : '→';
+                        if (width >= 180) {
+                            const hint = document.createElement('small');
+                            hint.textContent = 'Click to view this region';
+                            panel.append(hint);
+                        }
+                        panel.onclick = () => setVegRegion(best.key);
+                    } else {
+                        panel.title = 'No regional quotes · '+range;
+                        if (width >= 116) panel.textContent = 'No quotes';
+                    }
+                    layer.append(panel);
+                }
+            }};
+        }
+
+        function vegLine(rows,field,label,color,weight) {
+            const data = [];
+            rows.forEach((d,i) => {
+                const prev = rows[i-1], next = rows[i+1];
+                const gap = prev && vegGap(prev.t,d.t);
+                if (gap) data.push({x:(prev.t+d.t)/2,y:null});
+                data.push({x:d.t,y:d[field],key:d.key,isolated:(!prev || gap) && (!next || vegGap(d.t,next.t))});
+            });
+            return {label,data,borderColor:color,pointBackgroundColor:color,borderWidth:weight,
+                borderDash:weight===1?[4,4]:[],spanGaps:false,fill:false,pointHoverRadius:4,
+                pointRadius:c => c.raw?.isolated && weight>1 ? 3 : 0, cubicInterpolationMode:'monotone'};
+        }
+
+        function renderVegetables() {
+            const crop = state.commodity;
+            if (!['auto','all'].includes(state.region) && !state.data.vegetables?.[crop]?.[state.region]?.length) state.region='auto';
+            const series = vegSeries(crop,state.region);
+            const {combined,single,chosen} = series;
+            const {min,max,period,sources,spans} = vegWindow(series);
+            const first = period[0], latest = period.at(-1);
+            const item = VEGETABLES[crop];
+            const el = id => document.getElementById(id);
+            const text = (id,value) => { el(id).textContent = value; };
+            const selector = el('regionSelect');
+            selector.replaceChildren(new Option('Auto · Seasonal','auto'),new Option('All regions','all'),
+                ...series.all.map(s=>new Option(vegName(s.key),s.key)));
+            selector.value = state.region;
+            text('commodityName', item.name);
+            text('shippingPoint',combined ? 'All regions' : single ? vegName(state.region) : latest ? vegName(latest.key) : 'Seasonal');
+            text('packSize',item.pack + (combined ? ' · Equal-weight regional average' : ''));
+            text('seasonLabel',combined ? 'All regions' : single ? vegName(state.region) : 'Seasonal · '+(latest ? vegName(latest.key) : item.name));
+            const badge = el('priceChange');
+            badge.style.display='none';
+            el('currentPrice').className = 'price-value'+(latest ? '' : ' no-data');
+            text('currentPrice', latest ? vegMoney(latest.avg) : 'No quotes');
+            for (const id of ['high','low','avg','demand','trend']) text('stat-'+id,'--');
+            if (latest) {
+                const date = new Date(latest.t).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+                const detail = combined ? latest.count+' reporting region'+(latest.count===1?'':'s') :
+                    ['Mostly '+vegMoney(latest.low)+' – '+vegMoney(latest.high),latest.demand && latest.demand+' demand',latest.trend].filter(Boolean).join(' · ');
+                text('priceMeta',date+' · '+detail);
+                if (first !== latest && first.avg>0) {
+                    const diff = latest.avg-first.avg;
+                    const direction = Math.abs(diff)<0.01 ? 'flat' : diff>0 ? 'up':'down';
+                    badge.className='price-change '+direction;
+                    badge.style.display='inline-flex';
+                    const amount=document.createElement('span'), pct=document.createElement('span');
+                    amount.className='change-dollar'; pct.className='change-pct';
+                    amount.textContent=({up:'↑',down:'↓',flat:'→'})[direction]+' '+vegMoney(Math.abs(diff));
+                    pct.textContent=Math.abs(diff/first.avg*100).toFixed(1)+'% '+(state.days>=9999?'all time':state.days+'d');
+                    badge.replaceChildren(amount,pct);
+                }
+                text('stat-high',vegMoney(Math.max(...period.map(d=>d.high))));
+                text('stat-low',vegMoney(Math.min(...period.map(d=>d.low))));
+                text('stat-avg',vegMoney(period.reduce((sum,d)=>sum+d.avg,0)/period.length));
+                text('stat-demand',latest.demand || '--');
+                text('stat-trend',latest.trend || '--');
+            } else {
+                text('priceMeta','No reports for this selection. Try All regions or a longer period.');
+            }
+            const nav=el('vegRegions');
+            nav.hidden=false;
+            nav.replaceChildren();
+            function shortcut(key,name,color) {
+                const b=document.createElement('button');
+                b.type='button'; b.textContent=name;
+                b.setAttribute('aria-pressed',String(key===state.region));
+                if (color) {b.className='region-key'; b.style.setProperty('--region',color);}
+                b.onclick=()=>setVegRegion(key);
+                nav.append(b);
+            }
+            shortcut('all','All regions');
+            shortcut('auto','Seasonal');
+            for (const s of sources) shortcut(s.key,vegName(s.key),s.color);
+            const note=el('vegNote');
+            note.hidden=false;
+            const counts=period.length+' reporting days';
+            note.textContent=counts+' · '+(combined ? 'Each line shows one region. Select a region to see its price range.' :
+                single ? (spans.some(g=>g.best) ? 'Shading marks a reporting gap. Select an arrow to see quotes from another region.' :
+                'Dashed lines show the reported low and high.') : 'One reporting region per day. Hover over a price to see its source.');
+            const datasets=combined ? sources.map(s=>vegLine(s.rows,'avg',vegName(s.key),s.color,2)) :
+                [vegLine(period,'avg','Mostly',chosen?.color || item.color,2.6),
+                 vegLine(period,'high','High','#8895a9a8',1),vegLine(period,'low','Low','#8895a9a8',1)];
+            if (mainChart) mainChart.destroy();
+            el('vegGaps').replaceChildren();
+            const canvas=el('mainChart');
+            canvas.setAttribute('aria-label',item.name+' · '+selector.selectedOptions[0].text+' · '+counts);
+            mainChart = new Chart(canvas,{type:'line', data:{datasets},plugins:[vegGapLayer(spans)],
+                options:{responsive:true,maintainAspectRatio:false,animation:false,
+                    interaction:{mode:'nearest',axis:'x',intersect:false},
+                    plugins:{legend:{display:false},tooltip:{backgroundColor:'#21262d',borderColor:'#49515e',borderWidth:1,
+                        displayColors:combined,padding:12,callbacks:{
+                            title:items=>{const d=items[0]?.raw; if (!d) return '';
+                                const date=new Date(d.x).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+                                return combined ? date : [date,vegName(d.key)];},
+                            label:c=>c.dataset.label+'  '+vegMoney(c.parsed.y)
+                        }}},
+                    scales:{
+                        x:{type:'time',min,max,time:{unit:state.days<=90?'week':'month',displayFormats:{week:'MMM d',month:state.days>=9999?'MMM yy':'MMM'}},
+                            grid:{color:'#30363d75'},ticks:{color:'#98a4b4',maxTicksLimit:state.days===365?12:8}},
+                        y:{position:'right',display:period.length>0,grid:{color:'#30363d75'},ticks:{color:'#98a4b4',callback:v=>'$'+v}}
+                    }
+                }});
+        }
+
         function getCurrentOnionSeason() {
             const m = new Date().getMonth() + 1;
             const isSpring = [3,4,5,6].includes(m);
@@ -926,24 +1197,11 @@
         }
         function getActiveRegion() {
             if (state.region !== 'auto') return state.region;
-            const sectionData = state.section === 'vegetables' ? state.data.vegetables : state.section === 'onions' ? state.data.onions : state.data.berries;
-            const regions = state.section === 'vegetables' ? VEG_REGIONS : state.section === 'onions' ? ONION_REGIONS : BERRY_REGIONS;
-            const seasonalRegions = state.section === 'vegetables'
-                ? getCurrentVegSeason().region
-                : state.section === 'onions' ? getCurrentOnionSeason().region : getCurrentBerrySeason().region;
-            // First: try the seasonal default if it has data for THIS commodity
-            if (sectionData?.[state.commodity]?.[seasonalRegions]?.length > 0) return seasonalRegions;
-            // Second: try other seasonal-priority regions in order (winter/summer patterns)
-            const m = new Date().getMonth() + 1;
-            const isWinter = [11,12,1,2,3].includes(m);
-            const seasonalPatterns = state.section === 'vegetables'
-                ? (isWinter ? ['western-arizona','arizona','w-az','yuma','imperial','coachella'] : ['salinas','watsonville','santa-maria','oxnard'])
-                : [];
-            for (const pat of seasonalPatterns) {
-                const match = Object.keys(regions).find(k => k.includes(pat));
-                if (match && sectionData?.[state.commodity]?.[match]?.length > 0) return match;
-            }
-            // Third: fall back to any region that has data for this commodity
+            const sectionData = getSectionData();
+            const regions = getRegions();
+            const seasonalRegions = state.section === 'onions' ? getCurrentOnionSeason().region : getCurrentBerrySeason().region;
+            if (sectionData?.[state.commodity]?.[seasonalRegions]?.length) return seasonalRegions;
+            // Fall back to a reporting region for this commodity.
             for (const regionKey of Object.keys(regions)) {
                 if (sectionData?.[state.commodity]?.[regionKey]?.length > 0) return regionKey;
             }
@@ -1099,9 +1357,10 @@
             return data;
         }
         function populateRegionDropdown() {
+            if (state.section === 'vegetables') return;
             const sel = document.getElementById('regionSelect');
             const regions = getRegions();
-            const season = state.section === 'vegetables' ? getCurrentVegSeason() : state.section === 'onions' ? getCurrentOnionSeason() : getCurrentBerrySeason();
+            const season = state.section === 'onions' ? getCurrentOnionSeason() : getCurrentBerrySeason();
             sel.innerHTML = '<option value="auto">Auto (' + season.label + ')</option>';
             Object.entries(regions).forEach(([k, v]) => { sel.innerHTML += '<option value="' + k + '">' + v.name + '</option>'; });
             sel.value = state.region;
@@ -1148,12 +1407,26 @@
         }
         function renderSparkline(id, dataArr, color) {
             const ctx = document.getElementById(id); if (!ctx) return;
-            const recent = dataArr.slice(-30);
+            const recent = [];
+            for (const d of dataArr.slice(-30)) {
+                const prev = recent.at(-1);
+                if (d.t && prev?.t && vegGap(prev.t,d.t)) recent.push({date:'',avg:null});
+                recent.push(d);
+            }
             if (sparkCharts[id]) sparkCharts[id].destroy();
             if (recent.length === 0) { sparkCharts[id] = new Chart(ctx, { type: 'line', data: { labels: [], datasets: [] }, options: { responsive: true, maintainAspectRatio: false } }); return; }
             sparkCharts[id] = new Chart(ctx, { type: 'line', data: { labels: recent.map(d => d.date), datasets: [{ data: recent.map(d => d.avg), borderColor: color, borderWidth: 1.5, fill: false, tension: 0.4, pointRadius: recent.length === 1 ? 3 : 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } }, scales: { x: { display: false }, y: { display: false } } } });
         }
         function updateUI() {
+            if (state.section === 'vegetables') {
+                renderVegetables();
+                document.getElementById('lastSync').textContent = new Date().toLocaleString();
+                return;
+            }
+            document.getElementById('vegRegions').hidden=true;
+            document.getElementById('vegNote').hidden=true;
+            document.getElementById('vegGaps').replaceChildren();
+            document.getElementById('mainChart').setAttribute('aria-label','Price history');
             const region = getActiveRegion();
             const regions = getRegions();
             const commodities = getCommodities();
@@ -1192,20 +1465,15 @@
                 metaEl.textContent = 'No data available for ' + (regions[region]?.name || region);
                 ['stat-high','stat-low','stat-avg','stat-demand','stat-trend'].forEach(id => document.getElementById(id).textContent = '--');
             }
-            document.getElementById('seasonLabel').textContent = (state.section === 'vegetables' ? getCurrentVegSeason() : state.section === 'onions' ? getCurrentOnionSeason() : state.section === 'berries' ? getCurrentBerrySeason() : { label: '' }).label;
+            document.getElementById('seasonLabel').textContent = (state.section === 'onions' ? getCurrentOnionSeason() : state.section === 'berries' ? getCurrentBerrySeason() : { label: '' }).label;
             document.getElementById('lastSync').textContent = new Date().toLocaleString();
             renderMainChart();
         }
         function updateAllCards() {
             ['iceberg','romaine','hearts','broccoli','cauliflower','celery'].forEach(c => {
-                let vegRegion = state.section === 'vegetables' ? getActiveRegion() : getCurrentVegSeason().region;
-                let dataArr = state.data.vegetables?.[c]?.[vegRegion] || [];
-                if (dataArr.length === 0) {
-                    for (const rk of Object.keys(VEG_REGIONS)) {
-                        const arr = state.data.vegetables?.[c]?.[rk] || [];
-                        if (arr.length > 0) { dataArr = arr; break; }
-                    }
-                }
+                const key = state.section === 'vegetables' ? state.region : 'auto';
+                const series = vegSeries(c,key);
+                const dataArr = vegWindow(series).period;
                 const latest = dataArr[dataArr.length - 1], prev = dataArr[dataArr.length - 2];
                 const priceEl = document.getElementById('price-' + c), badgeEl = document.getElementById('badge-' + c);
                 if (latest) {
@@ -1282,7 +1550,7 @@
             document.querySelectorAll('.section-btn').forEach(btn => btn.addEventListener('click', () => switchSection(btn.dataset.section)));
             document.querySelectorAll('#vegTabs .tab').forEach(tab => tab.addEventListener('click', () => {
                 document.querySelectorAll('#vegTabs .tab').forEach(t => t.classList.remove('active')); tab.classList.add('active'); state.commodity = tab.dataset.commodity;
-                document.querySelectorAll('.price-card').forEach(c => c.classList.remove('active')); document.querySelector('.price-card[data-commodity="' + state.commodity + '"]')?.classList.add('active'); updateUI();
+                document.querySelectorAll('.price-card').forEach(c => c.classList.remove('active')); document.querySelector('.price-card[data-commodity="' + state.commodity + '"]')?.classList.add('active'); updateUI(); updateAllCards();
             }));
             document.querySelectorAll('#onionTabs .tab').forEach(tab => tab.addEventListener('click', () => {
                 document.querySelectorAll('#onionTabs .tab').forEach(t => t.classList.remove('active')); tab.classList.add('active'); state.commodity = tab.dataset.commodity;
@@ -1299,10 +1567,10 @@
                 const tabContainer = section === 'vegetables' ? '#vegTabs' : section === 'onions' ? '#onionTabs' : '#berryTabs';
                 document.querySelectorAll(tabContainer + ' .tab').forEach(t => t.classList.remove('active'));
                 document.querySelector(tabContainer + ' .tab[data-commodity="' + commodity + '"]')?.classList.add('active');
-                document.querySelectorAll('.price-card').forEach(c => c.classList.remove('active')); card.classList.add('active'); updateUI();
+                document.querySelectorAll('.price-card').forEach(c => c.classList.remove('active')); card.classList.add('active'); updateUI(); if (section === 'vegetables') updateAllCards();
             }));
-            document.querySelectorAll('.time-btn').forEach(btn => btn.addEventListener('click', () => {
-                document.querySelectorAll('.time-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); state.days = parseInt(btn.dataset.days, 10); updateUI();
+            document.querySelectorAll('.main-layout .time-btn').forEach(btn => btn.addEventListener('click', () => {
+                document.querySelectorAll('.main-layout .time-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); state.days = parseInt(btn.dataset.days, 10); updateUI(); if (state.section === 'vegetables') updateAllCards();
             }));
             document.getElementById('regionSelect').addEventListener('change', e => { state.region = e.target.value; updateUI(); updateAllCards(); });
         }
