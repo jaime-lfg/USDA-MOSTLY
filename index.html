@@ -307,6 +307,81 @@
         }
         .footer-text { font-size: 0.75rem; color: var(--text-muted); }
         .footer-text a { color: var(--blue); text-decoration: none; }
+        .main-layout .chart-section:has(#regionSummary:not([hidden])) { font-variant-numeric:tabular-nums; }
+        .chart-section:has(#regionSummary:not([hidden])) .chart-header { margin-bottom:18px; }
+        .chart-section:has(#regionSummary:not([hidden])) .chart-container { height:clamp(285px,33vh,365px); margin-top:10px; }
+        .chart-section:has(#regionSummary:not([hidden])) #shippingPoint { display:none; }
+        .chart-section:has(#regionSummary:not([hidden])) #commodityName { color:var(--text-primary); font-size:17px; font-weight:600; }
+        .chart-section:has(#regionSummary:not([hidden])) #priceMeta { font-size:12px; }
+        .chart-section:has(#regionSummary:not([hidden])) #currentPrice { line-height:1.18; }
+        .chart-section:has(#regionSummary:not([hidden])) .price-row { align-items:center; gap:12px; }
+        .chart-section:has(#regionSummary:not([hidden])) #priceChange { flex-direction:row; gap:8px; padding:4px 8px; }
+        .chart-section:has(#regionSummary:not([hidden])) .change-dollar { font-size:13px; }
+        .chart-section:has(#regionSummary:not([hidden])) .region-toggle label { color:#a4afbc; }
+        .region-top, .region-intro, #regionLegend, .compare-actions { display:flex; align-items:center; flex-wrap:wrap; }
+        .region-top { justify-content:space-between; gap:10px; padding-top:15px; border-top:1px solid var(--border); color:#9eaab8; font-size:12px; }
+        #regionLegend { gap:6px 18px; color:#c4ced8; }
+        #regionLegend span { display:inline-flex; align-items:center; gap:7px; }
+        #regionLegend span::before { content:''; width:18px; border-top:3px solid var(--swatch); border-radius:2px; }
+        #regionLegend .dotted::before { border-top-style:dashed; border-width:2px; }
+        #regionLegend .band::before { height:9px; width:15px; border:1px solid #427263; background:#28493f; }
+        .region-intro { justify-content:space-between; border-top:1px solid var(--border); padding:20px 0 14px; gap:6px 14px; margin-top:20px; }
+        .region-intro h3 { font-size:15px; font-weight:600; color:#e6edf3; }
+        .compare-actions { gap:12px; font-size:12px; color:#a5b1bf; }
+        #clearRegions { background:transparent; border:none; color:#80beff; cursor:pointer; font-size:12px; }
+        .region-columns, .region-detail {
+            display:grid; grid-template-columns:minmax(152px,1.05fr) minmax(105px,2fr) 48px 90px 75px 15px;
+            gap:14px; align-items:center; text-align:right;
+        }
+        .region-columns { color:#97a5b5; font-size:11px; font-weight:500; letter-spacing:.02em; padding:0 6px 9px 36px; }
+        .region-columns span:first-child, .region-name { text-align:left; }
+        #regionHistory { text-align:center; }
+        .region-row { display:flex; align-items:stretch; border-top:1px solid #2a323d; }
+        .region-row:hover, .region-row:focus-within { background:#1d2530; }
+        .region-check { display:grid; place-items:center; flex:0 0 36px; cursor:pointer; }
+        .region-check input {
+            appearance:none; padding:0; margin:0; width:16px; height:16px; border:1px solid #5e6c7d; border-radius:4px;
+            background:transparent; cursor:pointer; display:grid; place-items:center;
+        }
+        .region-check input:checked { border-color:var(--ink); background:var(--ink); }
+        .region-check input:checked::after { content:''; width:7px; height:4px; border:solid #111821; border-width:0 0 2px 2px; transform:translateY(-1px) rotate(-45deg); }
+        .region-check input:disabled { opacity:.38; cursor:default; }
+        .region-detail {
+            flex:1; min-width:0; border:0; background:transparent; min-height:54px; padding:6px 6px 6px 0;
+            cursor:pointer; color:#a5b1bf; font:inherit; font-size:13px; font-variant-numeric:tabular-nums;
+        }
+        .region-check input:focus-visible, .region-detail:focus-visible, #clearRegions:focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+        .region-name { color:#dbe4ed; font-weight:500; line-height:1.3; }
+        .comparing .region-name { color:var(--ink); }
+        .region-trace { display:block; width:100%; background:linear-gradient(to right,#343e4b66 1px,transparent 1px) 0 0 / 25% 100%; }
+        .region-trace svg { display:block; width:100%; height:38px; overflow:visible; }
+        .region-trace path { stroke:var(--ink); fill:none; stroke-width:1.6px; stroke-linejoin:round; stroke-linecap:round; }
+        .region-trace circle { fill:var(--ink); }
+        .region-date { font-size:12px; white-space:nowrap; }
+        .region-date.current { color:#6cd5a6; }
+        .region-price { color:#f0f6fc; font-weight:600; font-size:14px; }
+        .region-go { color:#8192a6; font-size:21px; text-align:center; }
+        .region-detail:hover .region-go { color:#fff; }
+        .region-fineprint { color:#96a5b5; line-height:1.6; font-size:12px; margin-top:13px; }
+        @media (max-width:760px), (min-width:1025px) and (max-width:1100px) {
+            .region-columns, .region-detail { grid-template-columns:minmax(134px,1fr) minmax(78px,1.65fr) 76px 62px 12px; gap:8px; }
+            .region-days { display:none; }
+        }
+        @media (max-width:560px) {
+            .region-columns { display:none; }
+            .region-intro { padding:15px 0 9px; }
+            .region-detail { grid-template-columns:minmax(92px,1fr) minmax(55px,1fr) 68px 9px; grid-template-rows:auto auto; gap:1px 6px; padding:9px 2px 9px 0; }
+            .region-name { grid-area:1/1/3/2; overflow-wrap:anywhere; font-size:12px; }
+            .region-trace { grid-area:1/2/3/3; }
+            .region-date { grid-area:2/3; font-size:10px; }
+            .region-price { grid-area:1/3; font-size:13px; }
+            .region-go { grid-area:1/4/3/5; }
+            .region-check { flex-basis:30px; justify-content:start; }
+            .region-check input { width:18px; height:18px; }
+            .region-top { font-size:11px; }
+            #regionLegend { gap:5px 12px; }
+            .chart-section:has(#regionSummary:not([hidden])) .chart-container { height:265px; }
+        }
         .veg-regions { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; margin:0 0 12px; }
         .veg-regions[hidden], .veg-note[hidden] { display:none; }
         .veg-regions button {
@@ -791,11 +866,29 @@
                         </div>
                     </div>
                 </div>
+                <div id="regionSummary" hidden>
+                    <div class="region-top"><div id="regionLegend"></div><span id="reportCount"></span></div>
+                </div>
                 <div id="vegRegions" class="veg-regions" role="group" aria-label="View by region" hidden></div>
                 <div class="chart-container">
                     <canvas id="mainChart" role="img" aria-label="Price history"></canvas>
                     <div id="vegGaps"></div>
                 </div>
+                <section id="regionComparison" hidden aria-labelledby="regionHeading">
+                    <div class="region-intro">
+                        <h3 id="regionHeading">Prices by region</h3>
+                        <div class="compare-actions">
+                            <span id="compareHint" aria-live="polite"></span>
+                            <button id="clearRegions" type="button" hidden>Clear comparison</button>
+                        </div>
+                    </div>
+                    <div class="region-columns" aria-hidden="true">
+                        <span>Shipping point</span><span id="regionHistory">Price history</span><span class="region-days">Days</span>
+                        <span>Last report</span><span>Last price</span><span></span>
+                    </div>
+                    <div id="regionRows"></div>
+                    <p class="region-fineprint">Each reporting region counts equally in the daily average. Shading shows the lowest and highest regional midpoints. Gaps mark breaks in reporting.</p>
+                </section>
                 <div id="vegNote" class="veg-note" aria-live="polite" hidden></div>
             </div>
             <div class="sidebar">
@@ -980,7 +1073,8 @@
                     return options.get(vegPriority(crop,date).find(key => options.has(key))) || quotes[0];
                 }
                 // Each reporting region has one vote, independent of the number of package rows.
-                return { date, t:vegTime(date), count:quotes.length,
+                return { date, t:vegTime(date), count:quotes.length, quotes,
+                    minAvg:Math.min(...quotes.map(d=>d.avg)), maxAvg:Math.max(...quotes.map(d=>d.avg)),
                     avg:quotes.reduce((sum,d) => sum + d.avg,0)/quotes.length,
                     low:Math.min(...quotes.map(d => d.low)), high:Math.max(...quotes.map(d => d.high)) };
             });
@@ -1073,6 +1167,140 @@
                 pointRadius:c => c.raw?.isolated && weight>1 ? 3 : 0, cubicInterpolationMode:'monotone'};
         }
 
+        // A single daily mean is the headline and primary trace. The band spans actual
+        // regional midpoints for that date, excluding regions that did not report.
+        const regionAccent = '#62d6a3';
+        const comparePalette = ['#78baff','#ffba70'];
+        let compareSelection = { crop:null, keys:[] };
+
+        function regionalDatasets(period, overlays) {
+            const active = overlays.length>0;
+            const mean = vegLine(period,'avg','Daily average',active?'#80ad9e':regionAccent,active?1.8:2.5);
+            mean.order=1;
+            if (active) mean.borderDash=[4,4];
+            const bounds = ['minAvg','maxAvg'].map((field,i) => ({
+                ...vegLine(period,field,i?'Highest':'Lowest',regionAccent,0),
+                borderWidth:0,pointRadius:0,pointHoverRadius:0,order:2,
+                backgroundColor:active?'rgba(98,214,163,.055)':'rgba(98,214,163,.16)',
+                fill:i ? '-1' : false, band:true
+            }));
+            return [mean,...bounds,...overlays.map((s,i) =>
+                vegLine(s.rows,'avg',vegName(s.key),comparePalette[i],2.25))];
+        }
+
+        // The same day and price scales apply to every row, even one-quote districts.
+        function regionTrace(s, min, max, lo, hi) {
+            const ns='http://www.w3.org/2000/svg';
+            const svg=document.createElementNS(ns,'svg');
+            svg.setAttribute('viewBox','0 0 420 40');
+            svg.setAttribute('preserveAspectRatio','none');
+            svg.setAttribute('aria-hidden','true');
+            const path=document.createElementNS(ns,'path');
+            const points=s.rows.map(d=>({
+                x:4+412*(d.t-min)/(max-min),
+                y:hi===lo ? 20 : 35-30*(d.avg-lo)/(hi-lo), t:d.t
+            }));
+            let segments='';
+            points.forEach(({x,y,t},i) => {
+                const start=!i || vegGap(points[i-1].t,t);
+                const end=i===points.length-1 || vegGap(t,points[i+1].t);
+                segments+=(start?'M':'L')+x.toFixed(2)+','+y.toFixed(2);
+                if (start && end) {
+                    const dot=document.createElementNS(ns,'circle');
+                    dot.setAttribute('cx',x); dot.setAttribute('cy',y); dot.setAttribute('r',3);
+                    svg.append(dot);
+                }
+            });
+            path.setAttribute('d',segments);
+            path.setAttribute('vector-effect','non-scaling-stroke');
+            svg.append(path);
+            return svg;
+        }
+
+        function regionalComparison(sources,period,min,max) {
+            const legend=document.getElementById('regionLegend');
+            const list=document.getElementById('regionRows');
+            const clear=document.getElementById('clearRegions');
+            const hint=document.getElementById('compareHint');
+            const count=document.getElementById('reportCount');
+            const ranges={30:'30 days',60:'60 days',90:'90 days',180:'6 months',365:'1 year',9999:'All dates'};
+            document.getElementById('regionHistory').textContent='Price history · '+ranges[state.days];
+            count.textContent=period.length+' reporting days';
+            const sorted=[...sources].sort((a,b)=>b.rows.at(-1).t-a.rows.at(-1).t || b.rows.length-a.rows.length || a.key.localeCompare(b.key));
+            if (compareSelection.crop!==state.commodity) compareSelection={crop:state.commodity, keys:[]};
+            compareSelection.keys=compareSelection.keys.filter(k=>sources.some(s=>s.key===k));
+            const keys=compareSelection.keys;
+            const low=Math.min(...period.map(d=>d.minAvg));
+            const high=Math.max(...period.map(d=>d.maxAvg));
+            const rows=[];
+            list.replaceChildren();
+            function part(tag,cls,label) {
+                const elem=document.createElement(tag);
+                elem.className=cls; elem.textContent=label;
+                return elem;
+            }
+            function refresh(redraw) {
+                const overlays=keys.map(k=>sources.find(s=>s.key===k));
+                legend.replaceChildren();
+                function key(label,cls,color) {
+                    const mark=part('span',cls,label);
+                    mark.style.setProperty('--swatch',color);
+                    legend.append(mark);
+                }
+                key('Daily average',keys.length?'dotted':'',keys.length?'#80ad9e':regionAccent);
+                key('Regional range','band',regionAccent);
+                overlays.forEach((s,i)=>key(vegName(s.key),'',comparePalette[i]));
+                clear.hidden=!keys.length;
+                hint.textContent=keys.length===2?'Two regions selected':'Select up to two regions to compare';
+                rows.forEach(({row,box,s})=>{
+                    const i=keys.indexOf(s.key);
+                    box.checked=i>=0;
+                    box.disabled=i<0 && keys.length>=2;
+                    row.style.setProperty('--ink',i>=0?comparePalette[i]:'#8db6b3');
+                    row.classList.toggle('comparing',i>=0);
+                });
+                const datasets=regionalDatasets(period,overlays);
+                if (redraw) {
+                    mainChart.data.datasets=datasets;
+                    mainChart.update('none');
+                }
+                return datasets;
+            }
+            clear.onclick=()=>{keys.length=0;refresh(true);rows[0]?.box.focus();};
+            for (const s of sorted) {
+                const last=s.rows.at(-1);
+                const name=vegName(s.key);
+                const row=part('div','region-row','');
+                const label=part('label','region-check','');
+                const box=document.createElement('input');
+                box.type='checkbox'; box.setAttribute('aria-label','Compare '+name);
+                box.onchange=()=>{
+                    const i=keys.indexOf(s.key);
+                    if (box.checked && i<0 && keys.length<2) keys.push(s.key);
+                    if (!box.checked && i>=0) keys.splice(i,1);
+                    refresh(true);
+                };
+                label.append(box);
+                const detail=part('button','region-detail','');
+                detail.type='button';
+                detail.title='View '+name;
+                detail.onclick=()=>setVegRegion(s.key);
+                const trace=part('span','region-trace','');
+                trace.append(regionTrace(s,min,max,low,high));
+                const date=part('span','region-date',vegDate(last.t)+(last.date.slice(0,4)!==String(new Date(max).getFullYear()) ? ', '+last.date.slice(0,4) : ''));
+                date.title=last.date;
+                if (last.t===period.at(-1).t) date.classList.add('current');
+                const arrow=part('span','region-go','›');
+                arrow.setAttribute('aria-hidden','true');
+                detail.append(part('span','region-name',name),trace,part('span','region-days',String(s.rows.length)),
+                    date,part('span','region-price',vegMoney(last.avg)),arrow);
+                row.append(label,detail);
+                list.append(row);
+                rows.push({box,row,s});
+            }
+            return refresh(false);
+        }
+
         function renderVegetables() {
             const crop = state.commodity;
             if (!['auto','all'].includes(state.region) && !state.data.vegetables?.[crop]?.[state.region]?.length) state.region='auto';
@@ -1089,7 +1317,7 @@
             selector.value = state.region;
             text('commodityName', item.name);
             text('shippingPoint',combined ? 'All regions' : single ? vegName(state.region) : latest ? vegName(latest.key) : 'Seasonal');
-            text('packSize',item.pack + (combined ? ' · Equal-weight regional average' : ''));
+            text('packSize',item.pack + (combined ? ' · Average across reporting regions' : ''));
             text('seasonLabel',combined ? 'All regions' : single ? vegName(state.region) : 'Seasonal · '+(latest ? vegName(latest.key) : item.name));
             const badge = el('priceChange');
             badge.style.display='none';
@@ -1121,7 +1349,9 @@
                 text('priceMeta','No reports for this selection. Try All regions or a longer period.');
             }
             const nav=el('vegRegions');
-            nav.hidden=false;
+            nav.hidden=combined;
+            el('regionSummary').hidden=!combined;
+            el('regionComparison').hidden=!combined || !sources.length;
             nav.replaceChildren();
             function shortcut(key,name,color) {
                 const b=document.createElement('button');
@@ -1131,35 +1361,46 @@
                 b.onclick=()=>setVegRegion(key);
                 nav.append(b);
             }
-            shortcut('all','All regions');
-            shortcut('auto','Seasonal');
-            for (const s of sources) shortcut(s.key,vegName(s.key),s.color);
+            if (!combined) {
+                shortcut('all','All regions');
+                shortcut('auto','Seasonal');
+                for (const s of sources) shortcut(s.key,vegName(s.key),s.color);
+            }
             const note=el('vegNote');
-            note.hidden=false;
+            note.hidden=combined;
             const counts=period.length+' reporting days';
-            note.textContent=counts+' · '+(combined ? 'Each line shows one region. Select a region to see its price range.' :
+            note.textContent=combined ? '' : counts+' · '+(
                 single ? (spans.some(g=>g.best) ? 'Shading marks a reporting gap. Select an arrow to see quotes from another region.' :
                 'Dashed lines show the reported low and high.') : 'One reporting region per day. Hover over a price to see its source.');
-            const datasets=combined ? sources.map(s=>vegLine(s.rows,'avg',vegName(s.key),s.color,2)) :
+            const datasets=combined ? regionalComparison(sources,period,min,max) :
                 [vegLine(period,'avg','Mostly',chosen?.color || item.color,2.6),
                  vegLine(period,'high','High','#8895a9a8',1),vegLine(period,'low','Low','#8895a9a8',1)];
             if (mainChart) mainChart.destroy();
             el('vegGaps').replaceChildren();
             const canvas=el('mainChart');
             canvas.setAttribute('aria-label',item.name+' · '+selector.selectedOptions[0].text+' · '+counts);
+            const byTime = new Map(period.map(d=>[d.t,d]));
             mainChart = new Chart(canvas,{type:'line', data:{datasets},plugins:[vegGapLayer(spans)],
                 options:{responsive:true,maintainAspectRatio:false,animation:false,
                     interaction:{mode:'nearest',axis:'x',intersect:false},
                     plugins:{legend:{display:false},tooltip:{backgroundColor:'#21262d',borderColor:'#49515e',borderWidth:1,
-                        displayColors:combined,padding:12,callbacks:{
+                        filter:c=>!c.dataset.band,
+                        displayColors:false,bodySpacing:5,padding:12,callbacks:{
                             title:items=>{const d=items[0]?.raw; if (!d) return '';
                                 const date=new Date(d.x).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
                                 return combined ? date : [date,vegName(d.key)];},
-                            label:c=>c.dataset.label+'  '+vegMoney(c.parsed.y)
+                            label:c=>c.dataset.label+'  '+vegMoney(c.parsed.y),
+                            afterBody:items=>{
+                                if (!combined || items.length===0 || compareSelection.keys.length) return;
+                                const day=byTime.get(items[0].raw.x);
+                                if (!day) return;
+                                return [...day.quotes].sort((a,b)=>b.avg-a.avg)
+                                    .map(q=>vegName(q.key)+'  '+vegMoney(q.avg));
+                            }
                         }}},
                     scales:{
                         x:{type:'time',min,max,time:{unit:state.days<=90?'week':'month',displayFormats:{week:'MMM d',month:state.days>=9999?'MMM yy':'MMM'}},
-                            grid:{color:'#30363d75'},ticks:{color:'#98a4b4',maxTicksLimit:state.days===365?12:8}},
+                            grid:{color:'#30363d75'},ticks:{color:'#98a4b4',maxTicksLimit:canvas.clientWidth<500?5:state.days===365?12:8}},
                         y:{position:'right',display:period.length>0,grid:{color:'#30363d75'},ticks:{color:'#98a4b4',callback:v=>'$'+v}}
                     }
                 }});
@@ -1423,6 +1664,8 @@
                 document.getElementById('lastSync').textContent = new Date().toLocaleString();
                 return;
             }
+            document.getElementById('regionSummary').hidden=true;
+            document.getElementById('regionComparison').hidden=true;
             document.getElementById('vegRegions').hidden=true;
             document.getElementById('vegNote').hidden=true;
             document.getElementById('vegGaps').replaceChildren();
